@@ -19,30 +19,6 @@ if [ ! -f "${CONF_FILE}" ]; then
         sed -i "s|^DB_PASSWORD=.*|DB_PASSWORD=${WIZARD_DB_PASSWORD}|" "${CONF_FILE}"
 fi
 
-# Deploy custom libvips (libheif 1.20.1 + libde265) to replace the bundled
-# @img/sharp-libvips-linux-x64 copy, which lacks HEVC/HEIC decoder support.
-HEIF_LIBS="${INSTALL_ROOT}/lib/heif"
-SHARP_LIBVIPS_DIR="${INSTALL_ROOT}/server/node_modules/.pnpm/@img+sharp-libvips-linux-x64@1.3.2/node_modules/@img/sharp-libvips-linux-x64/lib"
-VIPS_MODULE_DIR="${INSTALL_ROOT}/lib/vips-modules-8.18"
-
-if [ -f "${HEIF_LIBS}/libvips-cpp.so.8.18.3" ] && [ -d "${SHARP_LIBVIPS_DIR}" ]; then
-    cp "${HEIF_LIBS}/libvips-cpp.so.8.18.3" "${SHARP_LIBVIPS_DIR}/libvips-cpp.so.8.18.3"
-fi
-
-# Deploy main libvips.so.42 so our libvips-cpp.so.8.18.3 and vips-heif.so can find it.
-# Our custom .so files have RPATH=/var/packages/immich/target/lib (compiled with that prefix).
-if [ -f "${HEIF_LIBS}/libvips.so.42.20.3" ]; then
-    mkdir -p "${INSTALL_ROOT}/lib"
-    cp "${HEIF_LIBS}/libvips.so.42.20.3" "${INSTALL_ROOT}/lib/libvips.so.42.20.3"
-    ln -sf libvips.so.42.20.3 "${INSTALL_ROOT}/lib/libvips.so.42"
-    ln -sf libvips.so.42      "${INSTALL_ROOT}/lib/libvips.so"
-fi
-
-if [ -f "${HEIF_LIBS}/vips-heif.so" ]; then
-    mkdir -p "${VIPS_MODULE_DIR}"
-    cp "${HEIF_LIBS}/vips-heif.so" "${VIPS_MODULE_DIR}/vips-heif.so"
-fi
-
 # Ownership + permissions
 # Do not evaluate editable shell configuration in an installation hook.
 # The service creates/uses its configured upload location under its own identity.

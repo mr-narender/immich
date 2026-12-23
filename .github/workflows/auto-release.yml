@@ -3,6 +3,12 @@ name: Auto Release
 on:
   schedule:
     - cron: '0 */6 * * *'
+  # Builds and tests the latest release's SPKs without publishing them.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/auto-release.yml
+      - 'syno/**'
   workflow_dispatch:
     inputs:
       upstream_version:
@@ -19,12 +25,12 @@ permissions:
 
 # Serialize detection through advertisement; never cancel an in-flight publication.
 concurrency:
-  group: immich-spk-publication
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'immich-spk-publication' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   detect:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.check.outputs.version }}
@@ -100,7 +106,9 @@ jobs:
 
   build:
     needs: detect
-    if: needs.detect.outputs.should_release == 'true'
+    if: github.event_name == 'pull_request' || needs.detect.outputs.should_release == 'true'
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -130,10 +138,7 @@ jobs:
       - name: Detect Node version
         id: node_ver
         run: |
-          NODE_VER=24
-          if [ -f /tmp/immich-src/.nvmrc ]; then
-            NODE_VER=$(cat /tmp/immich-src/.nvmrc | tr -d 'v\n ')
-          fi
+          NODE_VER=$(tr -d 'v\n ' < /tmp/immich-src/.nvmrc)
           echo "node_version=${NODE_VER}" >> "$GITHUB_OUTPUT"
           echo "Detected Node version: ${NODE_VER}"
 
@@ -142,6 +147,20 @@ jobs:
         with:
           node-version: ${{ steps.node_ver.outputs.node_version }}
 
+      - name: Build native-core (libvips image addon)
+        env:
+          NODE_VERSION: ${{ steps.node_ver.outputs.node_version }}
+        run: |
+          SRC=/tmp/immich-src
+          RUST_VERSION=$(sed -n 's/^channel = "\(.*\)"/\1/p' $SRC/native/crates/native_core_ffi/rust-toolchain.toml)
+          BASE_IMAGES_TAG=$(sed -n 's/.*base-server-dev:\([0-9]*\)@.*/\1/p' $SRC/server/Dockerfile | head -1)
+          docker build -f syno/docker/native-core/Dockerfile --progress=plain \
+            --build-arg "NODE_VERSION=${NODE_VERSION}" \
+            --build-arg "RUST_VERSION=${RUST_VERSION:?}" \
+            --build-arg "BASE_IMAGES_TAG=${BASE_IMAGES_TAG:?}" \
+            --output "type=local,dest=$SRC/native/crates/native_core_node/dist" $SRC
+          ls -lh $SRC/native/crates/native_core_node/dist
+
       - name: Build server and web
         working-directory: /tmp/immich-src
         run: |
@@ -149,14 +168,10 @@ jobs:
           corepack prepare --activate
           pnpm install --frozen-lockfile
           pnpm --filter @immich/sdk build
-          pnpm --filter @immich/plugin-sdk build || true
+          pnpm --filter @immich/plugin-sdk build
           pnpm --filter immich build
-          pnpm --filter immich-web build \
-            || pnpm --filter '@immich/web' build \
-            || true
-          rm -rf /tmp/server-deploy
-          pnpm --filter immich deploy --prod --legacy /tmp/server-deploy \
-            || pnpm --filter immich deploy --prod /tmp/server-deploy
+          pnpm --filter immich-web build
+          pnpm --filter immich deploy --prod /tmp/server-deploy
 
       - name: Prune non-current-arch prebuilds
         run: |
@@ -171,10 +186,6 @@ jobs:
               rm -f "$f"
             fi
           done
-
-      - name: Verify sharp
-        working-directory: /tmp/server-deploy
-        run: node -e "require('sharp'); console.log('SHARP_OK')"
 
       - name: Package server and web tarballs
         run: |
@@ -200,38 +211,16 @@ jobs:
           COPYFILE_DISABLE=1 tar czf "/tmp/build-out/web-build.tar.gz" -C "$WEB_BUILD" .
 
       - name: Download Node.js runtime
-        run: |
-          mkdir -p /tmp/node-out
-          python3 - << 'PYEOF'
-          import urllib.request, json, os
-
-          node_arch = os.environ['NODE_ARCH']
-          linux_arch = 'arm64' if node_arch == 'arm64' else 'x64'
-
-          import sys
-
-          with urllib.request.urlopen('https://nodejs.org/dist/index.json') as r:
-              releases = json.loads(r.read())
-
-          v24 = next((rel for rel in releases if rel['version'].startswith('v24.')), None)
-          if v24 is None:
-              sys.exit('No v24.x Node.js release found in nodejs.org index')
-          ver = v24['version']
-          filename = 'node-' + ver + '-linux-' + linux_arch + '.tar.xz'
-          url = 'https://nodejs.org/dist/' + ver + '/' + filename
-
-          print('Downloading ' + url)
-          out_path = '/tmp/node-out/' + filename
-          with urllib.request.urlopen(url) as resp, open(out_path, 'wb') as fout:
-              fout.write(resp.read())
-
-          with open(os.environ['GITHUB_ENV'], 'a') as envf:
-              envf.write('NODE_FILENAME=' + filename + '\n')
-
-          print('Saved: ' + filename + ' (' + str(os.path.getsize(out_path)) + ' bytes)')
-          PYEOF
         env:
+          NODE_VERSION: ${{ steps.node_ver.outputs.node_version }}
           NODE_ARCH: ${{ matrix.node_arch }}
+        run: |
+          mkdir -p /tmp/node-out && cd /tmp/node-out
+          NODE_FILENAME="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"
+          curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_FILENAME}"
+          curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" \
+            | grep " ${NODE_FILENAME}\$" | sha256sum -c -
+          echo "NODE_FILENAME=${NODE_FILENAME}" >> "$GITHUB_ENV"
 
       - name: Build Redis 7.2.7 (static musl)
         run: |
@@ -311,6 +300,10 @@ jobs:
           FROM arm64v8/almalinux:8
           RUN dnf -y install \
                   https://download.postgresql.org/pub/repos/yum/reporpms/EL-8-aarch64/pgdg-redhat-repo-latest.noarch.rpm && \
+              printf '%s\n' '[pgdg14]' 'name=PostgreSQL 14, dropped from the repo package at its end of life' \
+                  'baseurl=https://download.postgresql.org/pub/repos/yum/14/redhat/rhel-8-aarch64' \
+                  'enabled=1' 'gpgcheck=1' 'gpgkey=file:///etc/pki/rpm-gpg/PGDG-RPM-GPG-KEY-AARCH64-RHEL' \
+                  > /etc/yum.repos.d/pgdg14.repo && \
               dnf -y module disable postgresql && \
               dnf -y install postgresql14-server postgresql14-contrib gcc make git yum-utils redhat-rpm-config && \
               mkdir -p /tmp/pgdevel && \
@@ -371,138 +364,13 @@ jobs:
           PYEOF
           echo "FFMPEG_TAR=/tmp/ffmpeg-out/ffmpeg.tar.xz" >> "$GITHUB_ENV"
 
-      - name: Build libvips 8.18.3 + libheif 1.20.1 + libde265 1.0.15 (native)
+      - name: Fetch geodata and core plugin from the upstream image
         run: |
-          # Native build on ubuntu-latest (x86_64 Linux) — no QEMU, no Docker.
-          # Produces libvips-cpp.so.8.18.3 (replaces bundled sharp copy) and
-          # vips-heif.so (HEIC decoder plugin), fixing iPhone thumbnail generation.
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            build-essential cmake pkg-config meson ninja-build \
-            libglib2.0-dev libexpat1-dev liblcms2-dev \
-            libjpeg-dev libpng-dev libwebp-dev \
-            libfftw3-dev liborc-0.4-dev libexif-dev \
-            libgsf-1-dev zlib1g-dev libzstd-dev
-          pip3 install -q meson --upgrade
-
-          WORK=/tmp/vips-build
-          DEPS=/opt/heif-deps
-          OUT=/tmp/heif-out
-          mkdir -p "$WORK" "$OUT"
-          cd "$WORK"
-
-          # libtiff built from source as static so libvips embeds it.
-          # DSM ships libtiff.so.5; Ubuntu 24.04 CI has libtiff.so.6 — building
-          # static avoids the ABI version mismatch at runtime on the NAS.
-          git clone --depth 1 --branch v4.6.0 https://gitlab.com/libtiff/libtiff.git
-          cmake -B tiff_build libtiff \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS" \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-            -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-docs=OFF \
-            -Dzstd=OFF -Dlzma=OFF -Dwebp=OFF -Djpeg12=OFF \
-            -DCMAKE_DISABLE_FIND_PACKAGE_JBIG=ON \
-            -DCMAKE_DISABLE_FIND_PACKAGE_Deflate=ON
-          cmake --build tiff_build -j$(nproc)
-          sudo cmake --install tiff_build
-          # Remove libtiff cmake config dir so find_package(TIFF) in libheif
-          # falls back to cmake's legacy FindTIFF module (path search) instead
-          # of TiffTargets.cmake which exports abstract targets that libheif's
-          # cmake context doesn't define (CMath::CMath, Deflate::Deflate, etc.)
-          sudo rm -rf "$DEPS/lib/cmake/tiff"
-
-          git clone --depth 1 --branch v1.0.15 https://github.com/strukturag/libde265.git
-          git clone --depth 1 --branch v1.20.1  https://github.com/strukturag/libheif.git
-          git clone --depth 1 --branch v8.18.3  https://github.com/libvips/libvips.git
-
-          cmake -B de265_build libde265 \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS" \
-            -DBUILD_SHARED_LIBS=OFF -DENABLE_SDL=OFF -DENABLE_ENCODER=OFF
-          cmake --build de265_build -j$(nproc)
-          sudo cmake --install de265_build
-
-          PKG_CONFIG_PATH="$DEPS/lib/pkgconfig" \
-          cmake -B heif_build libheif \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS" \
-            -DCMAKE_PREFIX_PATH="$DEPS" \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DWITH_LIBDE265=ON -DWITH_LIBDE265_PLUGIN=OFF \
-            -DWITH_X265=OFF -DWITH_AOM_DECODER=OFF -DWITH_AOM_ENCODER=OFF \
-            -DENABLE_PLUGIN_LOADING=OFF \
-            -DWITH_ZSTD=OFF \
-            -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF
-          cmake --build heif_build -j$(nproc)
-          sudo cmake --install heif_build
-          sudo sed -i 's|^Libs:.*|& -lde265|' "$DEPS/lib/pkgconfig/libheif.pc"
-
-          # Purge dev headers for features absent on DSM NAS, so libvips does
-          # not auto-detect and link against them. These packages may arrive as
-          # pre-installs on the ubuntu-22.04 runner image.
-          sudo apt-get remove -y \
-            libpangocairo-1.0-0 libpangocairo-1.0-dev \
-            libpango-1.0-0 libpango1.0-dev \
-            librsvg2-dev \
-            libopenexr-dev \
-            libopenjp2-dev 2>/dev/null || true
-
-          INSTALL_PREFIX="/var/packages/immich/target"
-          PKG_CONFIG_PATH="$DEPS/lib/pkgconfig" \
-          meson setup vips_build libvips \
-            --prefix="$INSTALL_PREFIX" \
-            --libdir=lib \
-            --buildtype=release \
-            --default-library=shared \
-            -Dheif=enabled \
-            -Dmagick=disabled \
-            -Dopenslide=disabled \
-            -Dintrospection=disabled \
-            -Dfftw=disabled \
-            -Dorc=disabled \
-            -Drsvg=disabled \
-            -Dopenexr=disabled \
-            -Dopenjpeg=disabled
-          ninja -C vips_build -j$(nproc)
-          DESTDIR=/tmp/vips_install ninja -C vips_build install
-
-          LIBVIPS_CPP=$(find "/tmp/vips_install${INSTALL_PREFIX}/lib" -maxdepth 1 \
-            -name "libvips-cpp.so.*.*.*" -type f | sort | tail -1)
-          [ -z "$LIBVIPS_CPP" ] && { echo "ERROR: libvips-cpp.so not found in install dir"; \
-            ls "/tmp/vips_install${INSTALL_PREFIX}/lib/" | grep vips || true; exit 1; }
-          cp "$LIBVIPS_CPP" "$OUT/libvips-cpp.so.8.18.3"
-          LIBVIPS_MAIN=$(find "/tmp/vips_install${INSTALL_PREFIX}/lib" -maxdepth 1 \
-            -name "libvips.so.*.*.*" -not -name "*cpp*" -type f | sort | tail -1)
-          [ -z "$LIBVIPS_MAIN" ] && { echo "ERROR: libvips.so not found"; \
-            ls "/tmp/vips_install${INSTALL_PREFIX}/lib/" | grep vips || true; exit 1; }
-          cp "$LIBVIPS_MAIN" "$OUT/libvips.so.42.20.3"
-          cp "/tmp/vips_install${INSTALL_PREFIX}/lib/vips-modules-8.18/vips-heif.so" "$OUT/"
-          echo "heif libs built (source: $LIBVIPS_CPP):"
-          file "$OUT/libvips-cpp.so.8.18.3"
-          file "$OUT/libvips.so.42.20.3"
-          file "$OUT/vips-heif.so"
-          echo "HEIF_DIR=$OUT" >> "$GITHUB_ENV"
-
-      - name: Download geodata
-        run: |
-          mkdir -p /tmp/geodata-out
-          cd /tmp/geodata-out
-
-          # cities500 from geonames (public domain)
-          curl -fsSL -o cities500.zip https://download.geonames.org/export/dump/cities500.zip
-          unzip -q cities500.zip cities500.txt && rm cities500.zip
-
-          # admin codes
-          curl -fsSL -o admin1CodesASCII.txt https://download.geonames.org/export/dump/admin1CodesASCII.txt
-          curl -fsSL -o admin2Codes.txt https://download.geonames.org/export/dump/admin2Codes.txt
-
-          # Natural Earth countries geojson (ADMIN/ADM0_A3/TYPE schema Immich expects)
-          curl -fsSL -o ne_10m_admin_0_countries.geojson \
-            https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson
-
-          # geodata-date.txt — stamp so Immich skips re-download check on first boot
-          date -u '+%Y-%m-%d' > geodata-date.txt
-
-          echo "Geodata contents:"
-          ls -lh /tmp/geodata-out/
+          docker create --name immich-image "ghcr.io/immich-app/immich-server:v${VERSION}"
+          docker cp immich-image:/build/geodata /tmp/geodata-out
+          docker cp immich-image:/build/plugins /tmp/plugins-out
+          docker rm immich-image
+          ls -lhR /tmp/geodata-out /tmp/plugins-out
 
       - name: Patch syno/INFO version
         run: |
@@ -517,13 +385,17 @@ jobs:
           POSTGRES_TAR="/tmp/pg-out/postgres-${ARCH}.tar.gz" \
           REDIS_TAR="/tmp/redis-out/redis-${ARCH}.tar.gz" \
           NODE_TAR="/tmp/node-out/${NODE_FILENAME}" \
+          LIBATOMIC="/usr/lib/$(uname -m)-linux-gnu/libatomic.so.1" \
           GEODATA_DIR="/tmp/geodata-out" \
+          PLUGINS_DIR="/tmp/plugins-out" \
           SERVER_TAR="/tmp/build-out/server-linux-${ARCH}.tar.gz" \
           WEB_TAR="/tmp/build-out/web-build.tar.gz" \
           FFMPEG_TAR="${FFMPEG_TAR:-}" \
-          HEIF_DIR="${HEIF_DIR:-}" \
           OUT_SPK="$(pwd)/immich-${ARCH}-${SPK_VERSION}.spk" \
           bash syno/assemble-standalone.sh
+
+      - name: Smoke test SPK
+        run: bash syno/tests/smoke.sh "immich-${ARCH}-${SPK_VERSION}.spk"
 
       - name: Upload SPK artifact
         uses: actions/upload-artifact@v4
@@ -534,7 +406,7 @@ jobs:
 
   release:
     needs: [detect, build]
-    if: needs.detect.outputs.should_release == 'true'
+    if: github.event_name != 'pull_request' && needs.detect.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.detect.outputs.version }}
@@ -677,11 +549,11 @@ jobs:
             Built from scratch — no base SPK dependency.
 
             **Bundled components:**
-            - Node.js v24 (latest patch)
+            - Node.js (the version upstream pins)
             - PostgreSQL 14 + pgvector 0.8.0
             - Redis 7.2.7 (static musl binary)
             - ffmpeg 7.1 GPL static (full filter support incl. HDR tone mapping)
-            - libvips 8.18.3 + libheif 1.20.1 + libde265 (HEIC/iPhone photo thumbnails)
+            - Immich native-core with libvips (HEIC, AVIF, JPEG XL, RAW and HDR images)
 
             ### Downloads
 
