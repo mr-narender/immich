@@ -125,11 +125,11 @@ The first run downloads models (~1.5 GB into the cache volume). Subsequent start
 ```
 .github/workflows/auto-release.yml   — CI: detect → build → release → update feed
 syno/                                 — Synology overlay (scripts, configs, wizard)
-  assemble-hybrid.sh                  — SPK assembly (server tar + web tar + base SPK)
+  assemble-standalone.sh              — SPK assembly from the CI build outputs
   INFO                                — Package metadata (version, changelog)
   src/scripts/start-stop-status       — DSM lifecycle hooks
   config-ui/                          — Web config UI (port 2284)
-  docker/                             — Helper Dockerfiles (postgres+pgvector, ML)
+  docker/                             — Helper Dockerfiles (native-core, postgres+pgvector, ML)
 packages.json                         — release catalog, not a DSM endpoint
 syno/package_feed.py                   — read-only WSGI adapter (not deployed)
 immich/                               — Git submodule: immich-app/immich (pinned to current release)
@@ -140,9 +140,12 @@ immich/                               — Git submodule: immich-app/immich (pinn
 ## How CI Works
 
 1. **Detect** — every 6 hours, polls `immich-app/immich` latest release. Skips if SPK release already exists.
-2. **Build** — shallow-clones Immich at the release tag, builds server + web with Node 24 / pnpm, prunes non-linux-x64 native prebuilds, packages tarballs.
-3. **Assemble** — combines tarballs with `syno/assemble-hybrid.sh` on top of a base SPK (contains postgres, redis, node runtime, geodata).
-4. **Release** — creates a GitHub Release with the `.spk` artifact, updates `packages.json` feed, commits the version bump + submodule pointer, pushes to `main`.
+2. **Build** — shallow-clones Immich at the release tag, builds its native image addon for DSM 7.2 (`syno/docker/native-core`), then server + web with the Node.js version upstream pins.
+3. **Assemble** — `syno/assemble-standalone.sh` packs them with Node.js, PostgreSQL, Redis, ffmpeg, geodata and the core plugin.
+4. **Test** — `syno/tests/smoke.sh` boots the SPK's server on DSM 7.2's glibc and generates thumbnails from HEIC, AVIF, JPEG XL, RAW and video files.
+5. **Release** — creates a GitHub Release with the `.spk` artifacts, updates `packages.json` feed, commits the version bump, pushes to `main`.
+
+Pull requests that touch the packaging run steps 1–4 and attach the SPKs to the run, without publishing.
 
 To force a specific version: Actions → Auto Release Synology SPK → Run workflow → enter version (e.g. `3.0.2`).
 

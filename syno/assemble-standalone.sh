@@ -12,9 +12,9 @@ POSTGRES_TAR="${POSTGRES_TAR:?POSTGRES_TAR required}"
 REDIS_TAR="${REDIS_TAR:?REDIS_TAR required}"
 NODE_TAR="${NODE_TAR:?NODE_TAR required}"
 GEODATA_DIR="${GEODATA_DIR:?GEODATA_DIR required}"
+PLUGINS_DIR="${PLUGINS_DIR:?PLUGINS_DIR required}"
 SCRIPTS_SRC="$REPO/syno/src/scripts"
 FFMPEG_TAR="${FFMPEG_TAR:-}"      # optional: path to static ffmpeg tarball
-HEIF_DIR="${HEIF_DIR:-}"          # optional: dir containing libvips-cpp.so.8.18.3 + vips-heif.so
 W="$(mktemp -d "${TMPDIR:-/tmp}/immich-spk-standalone.XXXXXX")"
 trap 'rm -rf "$W"' EXIT
 
@@ -25,6 +25,7 @@ test -f "$POSTGRES_TAR" || { echo "FATAL: POSTGRES_TAR not found: $POSTGRES_TAR"
 test -f "$REDIS_TAR"    || { echo "FATAL: REDIS_TAR not found: $REDIS_TAR";     exit 1; }
 test -f "$NODE_TAR"     || { echo "FATAL: NODE_TAR not found: $NODE_TAR";       exit 1; }
 test -d "$GEODATA_DIR"  || { echo "FATAL: GEODATA_DIR not found: $GEODATA_DIR"; exit 1; }
+test -d "$PLUGINS_DIR"  || { echo "FATAL: PLUGINS_DIR not found: $PLUGINS_DIR"; exit 1; }
 
 echo "[0] standalone build arch=$ARCH version=$VERSION"
 echo "    out=$OUT_SPK"
@@ -63,6 +64,10 @@ tar xJf "$NODE_TAR" -C node --strip-components=1 2>/dev/null || \
 echo "[7] inject geodata"
 cp -r "$GEODATA_DIR" ./geodata
 
+# [7b] core plugin (server reads ${IMMICH_BUILD_DATA}/plugins/immich-plugin-core)
+echo "[7b] inject plugins"
+cp -r "$PLUGINS_DIR" ./plugins
+
 # [8] conf + env.default
 echo "[8] overlays"
 mkdir -p conf
@@ -83,19 +88,6 @@ if [ -n "$FFMPEG_TAR" ] && [ -f "$FFMPEG_TAR" ]; then
                       || echo "    WARNING: ffmpeg not found in tarball"
 else
     echo "[8b] ffmpeg: FFMPEG_TAR not set — skipping (system ffmpeg will be used)"
-fi
-
-# [8c] libvips-cpp.so.8.18.3 + vips-heif.so (HEIC thumbnail support)
-if [ -n "$HEIF_DIR" ] && [ -d "$HEIF_DIR" ]; then
-    echo "[8c] inject heif libs"
-    mkdir -p lib/heif
-    cp "$HEIF_DIR/libvips-cpp.so.8.18.3" lib/heif/
-    cp "$HEIF_DIR/vips-heif.so"          lib/heif/
-    [ -f "$HEIF_DIR/libvips.so.42.20.3" ] && cp "$HEIF_DIR/libvips.so.42.20.3" lib/heif/
-    echo "    libvips-cpp.so.8.18.3: $(file lib/heif/libvips-cpp.so.8.18.3 | grep -o 'ELF[^,]*')"
-    echo "    vips-heif.so:          $(file lib/heif/vips-heif.so           | grep -o 'ELF[^,]*')"
-else
-    echo "[8c] heif libs: HEIF_DIR not set — HEIC thumbnails will not work"
 fi
 
 # [9] bin/ wrappers (exact content — do not edit)

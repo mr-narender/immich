@@ -28,12 +28,14 @@ class AssemblyTests(unittest.TestCase):
                     t.addfile(item, io.BytesIO(body))
                 return str(p)
             geodata = root / 'geo'; geodata.mkdir()
+            plugins = root / 'plugins'; (plugins / 'immich-plugin-core').mkdir(parents=True)
+            (plugins / 'immich-plugin-core/manifest.json').write_text('{}')
             out = root / 'candidate.spk'
             env = dict(os.environ, REPO=str(REPO), VERSION='3.3.5-2', ARCH='arm64',
                        OUT_SPK=str(out), TMPDIR=str(root),
                        SERVER_TAR=archive('server.tgz','dist/main.js'), WEB_TAR=archive('web.tgz','web/index.html'),
                        POSTGRES_TAR=archive('pg.tgz','bin/pg_controldata'), REDIS_TAR=archive('redis.tgz','bin/redis-server'),
-                       NODE_TAR=archive('node.tgz','node/bin/node'), GEODATA_DIR=str(geodata), FFMPEG_TAR='', HEIF_DIR='')
+                       NODE_TAR=archive('node.tgz','node/bin/node'), GEODATA_DIR=str(geodata), PLUGINS_DIR=str(plugins), FFMPEG_TAR='')
             r = subprocess.run(['bash', str(REPO / 'syno/assemble-standalone.sh')], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
             self.assertEqual(r.returncode, 0, r.stderr.decode()[:2000])
@@ -47,6 +49,7 @@ class AssemblyTests(unittest.TestCase):
                 self.assertEqual(outer.extractfile('scripts/update_protocol.py').read(), (SOURCE / 'update_protocol.py').read_bytes())
                 self.assertEqual(inner.extractfile('./share/update_protocol.py').read(), (SOURCE / 'update_protocol.py').read_bytes())
                 self.assertEqual(inner.extractfile('./.update-required').read(), b'1\n')
+                self.assertIn('./plugins/immich-plugin-core/manifest.json', inner.getnames())
                 self.assertFalse(any('nas-update' in name or 'update-hooks' in name for name in inner.getnames()))
                 privilege = json.loads(outer.extractfile('conf/privilege').read())
                 self.assertEqual(privilege['defaults']['run-as'], 'package')
