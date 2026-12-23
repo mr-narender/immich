@@ -3,9 +3,9 @@
     {
       "id": "immich",
       "package": "immich",
-      "version": "3.4.2-1",
+      "version": "4.0.1-1",
       "dname": "Immich",
-      "desc": "High-performance self-hosted photo and video management solution.",
+      "desc": "Self-hosted Immich photo and video server. Web UI on port 2283, settings on port 2284.",
       "price": 0,
       "download_count": 0,
       "qinst": true,
@@ -20,18 +20,18 @@
       "maintainer": "SLR Software Inc.",
       "distributor": "mr-narender",
       "distributor_url": "https://github.com/mr-narender/immich",
-      "changelog": "Immich v3.4.2",
+      "changelog": "Immich v4.0.1",
       "update_protocol": 1,
-      "md5": "76e218da848ed0a0954ce7787f22141b",
+      "md5": "c98d6f4103cb6beb84dcc747c9e72cd1",
       "arch": "x86_64 bromolow cedarview avoton grantley broadwell broadwellnk broadwellnkv2 broadwellds apollolake denverton purley coffeelake skylaked geminilake v1000 r1000 epyc7002",
-      "link": "https://github.com/mr-narender/immich/releases/download/v3.4.2-1/immich-x86_64-3.4.2-1.spk"
+      "link": "https://github.com/mr-narender/immich/releases/download/v4.0.1-1/immich-x86_64-4.0.1-1.spk"
     },
     {
       "id": "immich",
       "package": "immich",
-      "version": "3.4.2-1",
+      "version": "4.0.1-1",
       "dname": "Immich",
-      "desc": "High-performance self-hosted photo and video management solution.",
+      "desc": "Self-hosted Immich photo and video server. Web UI on port 2283, settings on port 2284.",
       "price": 0,
       "download_count": 0,
       "qinst": true,
@@ -46,11 +46,11 @@
       "maintainer": "SLR Software Inc.",
       "distributor": "mr-narender",
       "distributor_url": "https://github.com/mr-narender/immich",
-      "changelog": "Immich v3.4.2",
+      "changelog": "Immich v4.0.1",
       "update_protocol": 1,
-      "md5": "c3f35ecc2bf4d7ac5190cfbbdb98416b",
+      "md5": "e56294bfdf64c947f3653819c0db7e7d",
       "arch": "rtd1296 rtd1619b armada37xx ac7613 ac7565",
-      "link": "https://github.com/mr-narender/immich/releases/download/v3.4.2-1/immich-arm64-3.4.2-1.spk"
+      "link": "https://github.com/mr-narender/immich/releases/download/v4.0.1-1/immich-arm64-4.0.1-1.spk"
     }
   ]
 }
