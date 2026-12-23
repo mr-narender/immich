@@ -385,6 +385,7 @@ jobs:
           POSTGRES_TAR="/tmp/pg-out/postgres-${ARCH}.tar.gz" \
           REDIS_TAR="/tmp/redis-out/redis-${ARCH}.tar.gz" \
           NODE_TAR="/tmp/node-out/${NODE_FILENAME}" \
+          LIBATOMIC="/usr/lib/$(uname -m)-linux-gnu/libatomic.so.1" \
           GEODATA_DIR="/tmp/geodata-out" \
           PLUGINS_DIR="/tmp/plugins-out" \
           SERVER_TAR="/tmp/build-out/server-linux-${ARCH}.tar.gz" \

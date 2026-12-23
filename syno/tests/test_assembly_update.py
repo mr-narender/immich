@@ -30,12 +30,14 @@ class AssemblyTests(unittest.TestCase):
             geodata = root / 'geo'; geodata.mkdir()
             plugins = root / 'plugins'; (plugins / 'immich-plugin-core').mkdir(parents=True)
             (plugins / 'immich-plugin-core/manifest.json').write_text('{}')
+            libatomic = root / 'libatomic.so.1'; libatomic.write_bytes(b'offline fixture\n')
             out = root / 'candidate.spk'
             env = dict(os.environ, REPO=str(REPO), VERSION='3.3.5-2', ARCH='arm64',
                        OUT_SPK=str(out), TMPDIR=str(root),
                        SERVER_TAR=archive('server.tgz','dist/main.js'), WEB_TAR=archive('web.tgz','web/index.html'),
                        POSTGRES_TAR=archive('pg.tgz','bin/pg_controldata'), REDIS_TAR=archive('redis.tgz','bin/redis-server'),
-                       NODE_TAR=archive('node.tgz','node/bin/node'), GEODATA_DIR=str(geodata), PLUGINS_DIR=str(plugins), FFMPEG_TAR='')
+                       NODE_TAR=archive('node.tgz','node/bin/node'), LIBATOMIC=str(libatomic),
+                       GEODATA_DIR=str(geodata), PLUGINS_DIR=str(plugins), FFMPEG_TAR='')
             r = subprocess.run(['bash', str(REPO / 'syno/assemble-standalone.sh')], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
             self.assertEqual(r.returncode, 0, r.stderr.decode()[:2000])

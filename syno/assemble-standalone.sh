@@ -11,6 +11,7 @@ WEB_TAR="${WEB_TAR:?WEB_TAR required}"
 POSTGRES_TAR="${POSTGRES_TAR:?POSTGRES_TAR required}"
 REDIS_TAR="${REDIS_TAR:?REDIS_TAR required}"
 NODE_TAR="${NODE_TAR:?NODE_TAR required}"
+LIBATOMIC="${LIBATOMIC:?LIBATOMIC required}"
 GEODATA_DIR="${GEODATA_DIR:?GEODATA_DIR required}"
 PLUGINS_DIR="${PLUGINS_DIR:?PLUGINS_DIR required}"
 SCRIPTS_SRC="$REPO/syno/src/scripts"
@@ -24,6 +25,7 @@ test -f "$WEB_TAR"      || { echo "FATAL: WEB_TAR not found: $WEB_TAR";         
 test -f "$POSTGRES_TAR" || { echo "FATAL: POSTGRES_TAR not found: $POSTGRES_TAR"; exit 1; }
 test -f "$REDIS_TAR"    || { echo "FATAL: REDIS_TAR not found: $REDIS_TAR";     exit 1; }
 test -f "$NODE_TAR"     || { echo "FATAL: NODE_TAR not found: $NODE_TAR";       exit 1; }
+test -f "$LIBATOMIC"    || { echo "FATAL: LIBATOMIC not found: $LIBATOMIC";     exit 1; }
 test -d "$GEODATA_DIR"  || { echo "FATAL: GEODATA_DIR not found: $GEODATA_DIR"; exit 1; }
 test -d "$PLUGINS_DIR"  || { echo "FATAL: PLUGINS_DIR not found: $PLUGINS_DIR"; exit 1; }
 
@@ -59,6 +61,9 @@ echo "[6] inject node"
 mkdir -p node
 tar xJf "$NODE_TAR" -C node --strip-components=1 2>/dev/null || \
   tar xzf "$NODE_TAR" -C node --strip-components=1
+# Node.js 26 links libatomic, which is not part of the base system.
+mkdir -p node/lib
+cp -L "$LIBATOMIC" node/lib/libatomic.so.1
 
 # [7] geodata
 echo "[7] inject geodata"
